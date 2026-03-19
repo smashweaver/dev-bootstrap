@@ -1,0 +1,72 @@
+#!/bin/bash
+
+# VS Code Auto-Updater for Pop!_OS/Ubuntu
+# This script checks for the latest stable VS Code version and updates if needed
+
+set -e
+
+echo "🔍 Checking for VS Code updates..."
+
+# Get currently installed version
+CURRENT_VERSION=$(code --version 2>/dev/null | head -n 1 || echo "not installed")
+
+if [ "$CURRENT_VERSION" = "not installed" ]; then
+    echo "❌ VS Code is not installed"
+    exit 1
+fi
+
+echo "📦 Current version: $CURRENT_VERSION"
+
+# Fetch the latest stable version from VS Code's releases API
+# Returns a JSON array with the latest version first
+LATEST_VERSION=$(curl -s "https://update.code.visualstudio.com/api/releases/stable" | grep -oP '"\K[0-9]+\.[0-9]+\.[0-9]+' | head -n 1)
+
+if [ -z "$LATEST_VERSION" ]; then
+    echo "❌ Could not fetch latest version info"
+    echo "🔧 Debugging: API response check"
+    curl -s "https://update.code.visualstudio.com/api/releases/stable" | head -c 200
+    echo ""
+    exit 1
+fi
+
+echo "🆕 Latest version: $LATEST_VERSION"
+
+# Compare versions
+if [ "$CURRENT_VERSION" = "$LATEST_VERSION" ]; then
+    echo "✅ VS Code is already up to date!"
+    exit 0
+fi
+
+echo "⬆️  Update available: $CURRENT_VERSION → $LATEST_VERSION"
+read -p "Do you want to update? (y/n) " -n 1 -r
+echo
+
+if [[ ! $REPLY =~ ^[Yy]$ ]]; then
+    echo "❌ Update cancelled"
+    exit 0
+fi
+
+# Create temp directory
+TMP_DIR=$(mktemp -d)
+DEB_FILE="$TMP_DIR/vscode_${LATEST_VERSION}.deb"
+
+echo "⬇️  Downloading VS Code $LATEST_VERSION..."
+if wget -q --show-progress -O "$DEB_FILE" 'https://code.visualstudio.com/sha/download?build=stable&os=linux-deb-x64'; then
+    echo "📦 Installing..."
+    sudo dpkg -i "$DEB_FILE"
+
+    # Fix any dependency issues
+    sudo apt install -f -y
+
+    # Verify installation
+    NEW_VERSION=$(code --version | head -n 1)
+    echo "✅ Successfully updated to version $NEW_VERSION"
+
+    # Cleanup
+    rm -rf "$TMP_DIR"
+    echo "🧹 Cleaned up temporary files"
+else
+    echo "❌ Download failed"
+    rm -rf "$TMP_DIR"
+    exit 1
+fi

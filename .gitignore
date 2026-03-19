@@ -1,0 +1,3 @@
+# Specific scripts to ignore
+dotnet2-run.sh
+installgo.sh
