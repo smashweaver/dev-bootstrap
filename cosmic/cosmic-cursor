@@ -1,0 +1,208 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# COSMIC Cursor Fix Script
+# Applies or verifies the fix for the NVIDIA hardware cursor bug on COSMIC.
+#
+# Usage: cosmic-cursor [COMMAND]
+#
+# Commands:
+#   apply    Apply the cursor fix (default if no command given)
+#   check    Verify current cursor configuration
+#   help     Show this help message
+
+# Colors
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+BLUE='\033[0;34m'
+NC='\033[0m'
+
+log_info()  { echo -e "${GREEN}[INFO]${NC} $1"; }
+log_warn()  { echo -e "${YELLOW}[WARN]${NC} $1"; }
+log_error() { echo -e "${RED}[ERROR]${NC} $1"; }
+log_step()  { echo -e "${BLUE}[STEP]${NC} $1"; }
+
+ENV_FILE="/etc/environment"
+
+show_help() {
+    cat << 'EOF'
+COSMIC Cursor Fix Script
+
+Usage: cosmic-cursor [COMMAND]
+
+Commands:
+  apply    Apply the cursor fix (default if no command given)
+  check    Verify current cursor configuration
+  help     Show this help message
+
+Examples:
+  sudo cosmic-cursor apply
+  cosmic-cursor check
+EOF
+}
+
+# ========================================
+# Check: Verify current configuration
+# ========================================
+cmd_check() {
+    echo "========================================"
+    echo "  COSMIC Cursor Configuration Check"
+    echo "========================================"
+    echo ""
+
+    local all_good=true
+
+    # 1. Check /etc/environment variables
+    log_step "Checking $ENV_FILE"
+    for var in "XCURSOR_THEME=Pop" "XCURSOR_SIZE=24" "WLR_NO_HARDWARE_CURSORS=1"; do
+        key="${var%%=*}"
+        expected_val="${var#*=}"
+        if grep -q "^${key}=\"${expected_val}\"" "$ENV_FILE" 2>/dev/null || \
+           grep -q "^${key}=${expected_val}$" "$ENV_FILE" 2>/dev/null; then
+            echo -e "  ${GREEN}✓${NC} $key is set correctly"
+        else
+            echo -e "  ${RED}✗${NC} $key is missing or incorrect"
+            all_good=false
+        fi
+    done
+    echo ""
+
+    # 2. Check user-level theme override
+    log_step "Checking user cursor theme"
+    TARGET_USER="${SUDO_USER:-$USER}"
+    TARGET_HOME=$(eval echo "~$TARGET_USER")
+    USER_THEME_FILE="$TARGET_HOME/.icons/default/index.theme"
+
+    if [[ -f "$USER_THEME_FILE" ]] && grep -q "Inherits=Pop" "$USER_THEME_FILE" 2>/dev/null; then
+        echo -e "  ${GREEN}✓${NC} User theme override exists at $USER_THEME_FILE"
+    else
+        echo -e "  ${RED}✗${NC} User theme override missing or incorrect"
+        all_good=false
+    fi
+    echo ""
+
+    # 3. Check Pop cursor theme installation
+    log_step "Checking Pop cursor theme"
+    if [[ -d "/usr/share/icons/Pop/cursors" ]]; then
+        CURSOR_COUNT=$(ls /usr/share/icons/Pop/cursors/ 2>/dev/null | wc -l)
+        echo -e "  ${GREEN}✓${NC} Pop cursor theme found ($CURSOR_COUNT cursors)"
+    else
+        echo -e "  ${RED}✗${NC} Pop cursor theme not found"
+        all_good=false
+    fi
+    echo ""
+
+    # 4. Summary
+    echo "========================================"
+    if $all_good; then
+        echo -e "  ${GREEN}All checks passed. Fix is correctly applied.${NC}"
+    else
+        echo -e "  ${YELLOW}Some checks failed. Run 'sudo cosmic-cursor apply' to fix.${NC}"
+    fi
+    echo "========================================"
+}
+
+# ========================================
+# Apply: Apply the cursor fix
+# ========================================
+cmd_apply() {
+    if [[ $EUID -ne 0 ]]; then
+        log_error "This command must be run with sudo."
+        log_info "Usage: sudo $0 apply"
+        exit 1
+    fi
+
+    echo "========================================"
+    echo "  COSMIC Cursor Fix Tool"
+    echo "========================================"
+    echo ""
+
+    # 1. Backup /etc/environment
+    log_step "Backing up $ENV_FILE"
+    if [[ ! -f "${ENV_FILE}.bak" ]]; then
+        cp "$ENV_FILE" "${ENV_FILE}.bak"
+        log_info "Backup created: ${ENV_FILE}.bak"
+    else
+        log_info "Backup already exists: ${ENV_FILE}.bak"
+    fi
+
+    # 2. Apply environment variables
+    log_step "Configuring system-wide cursor variables"
+
+    apply_env_var() {
+        local key="$1"
+        local value="$2"
+        if grep -q "^${key}=" "$ENV_FILE" 2>/dev/null; then
+            sed -i "s|^${key}=.*|${key}=\"${value}\"|" "$ENV_FILE"
+            log_info "Updated $key"
+        else
+            echo "${key}=\"${value}\"" >> "$ENV_FILE"
+            log_info "Added $key"
+        fi
+    }
+
+    apply_env_var "XCURSOR_THEME" "Pop"
+    apply_env_var "XCURSOR_SIZE" "24"
+    apply_env_var "WLR_NO_HARDWARE_CURSORS" "1"
+
+    # 3. Create user-level cursor theme override
+    log_step "Creating user-level cursor theme override"
+    TARGET_USER="${SUDO_USER:-$USER}"
+    TARGET_HOME=$(eval echo "~$TARGET_USER")
+    USER_THEME_DIR="$TARGET_HOME/.icons/default"
+    USER_THEME_FILE="$USER_THEME_DIR/index.theme"
+
+    mkdir -p "$USER_THEME_DIR"
+    cat > "$USER_THEME_FILE" << 'EOF'
+[Icon Theme]
+Name=Default
+Comment=Default Cursor Theme
+Inherits=Pop
+EOF
+    chown -R "$TARGET_USER:$TARGET_USER" "$TARGET_HOME/.icons"
+    log_info "Created $USER_THEME_FILE"
+
+    # 4. Verify Pop cursor theme
+    log_step "Verifying Pop cursor theme installation"
+    if [[ -d "/usr/share/icons/Pop/cursors" ]]; then
+        CURSOR_COUNT=$(ls /usr/share/icons/Pop/cursors/ 2>/dev/null | wc -l)
+        log_info "Pop cursor theme found ($CURSOR_COUNT cursors)"
+    else
+        log_warn "Pop cursor theme not found. Install it with:"
+        log_info "sudo apt install pop-icon-theme"
+    fi
+
+    # 5. Summary
+    echo ""
+    echo "========================================"
+    echo "  Fix Applied Successfully!"
+    echo "========================================"
+    echo ""
+    log_info "Changes made:"
+    echo "  - Updated $ENV_FILE with cursor variables"
+    echo "  - Created user theme override at $USER_THEME_FILE"
+    echo ""
+    log_warn "Please log out and back in (or reboot) for changes to take full effect."
+    echo ""
+}
+
+# ========================================
+# Main
+# ========================================
+case "${1:-apply}" in
+    apply)
+        cmd_apply
+        ;;
+    check)
+        cmd_check
+        ;;
+    help|--help|-h)
+        show_help
+        ;;
+    *)
+        log_error "Unknown command: $1"
+        show_help
+        exit 1
+        ;;
+esac
