@@ -1,67 +1,32 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Usage: pyinit <project-name> [python-version]
+# Usage: py-new <project-name> [python-version]
 # Example:
-#   pyinit myproj        -> latest 3.12.x
-#   pyinit myproj 3.11   -> latest 3.11.x
-#   pyinit myproj 3.12.8 -> exactly 3.12.8
+#   py-new myproj        -> latest 3.12.x
+#   py-new myproj 3.11   -> latest 3.11.x
+#   py-new myproj 3.12.8 -> exactly 3.12.8
 
 PROJECT_DIR="${1:-}"
 REQUESTED_VERSION="${2:-3.12}"
 
 if [ -z "${PROJECT_DIR:-}" ]; then
-    echo "Usage: pyinit <project-name> [python-version]"
+    echo "Usage: py-new <project-name> [python-version]"
     echo "Example:"
-    echo "  pyinit myproj        -> latest 3.12.x"
-    echo "  pyinit myproj 3.11   -> latest 3.11.x"
-    echo "  pyinit myproj 3.12.8 -> exactly 3.12.8"
+    echo "  py-new myproj        -> latest 3.12.x"
+    echo "  py-new myproj 3.11   -> latest 3.11.x"
+    echo "  py-new myproj 3.12.8 -> exactly 3.12.8"
     exit 1
 fi
 
-resolve_pyenv_version() {
-    local requested="$1"
+# Install the requested Python via uv only (isolated to ~/.local/share/uv/,
+# never touches Pop!_OS system /usr/bin/python3).
+uv python install "$REQUESTED_VERSION"
 
-    # Full version provided (e.g. 3.12.8)
-    if [[ "$requested" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-        echo "$requested"
-        return
-    fi
+# Scaffold the project with that interpreter.
+# uv init creates the directory, writes .python-version, pins
+# requires-python in pyproject.toml, and sets up .venv on first run.
+uv init "$PROJECT_DIR" --python "$REQUESTED_VERSION"
 
-    # Resolve latest patch version (e.g. 3.12 -> 3.12.x)
-    local regex="^${requested//./\\.}\\.[0-9]+$"
-
-    pyenv install --list \
-        | sed 's/^[[:space:]]*//' \
-        | grep -E "$regex" \
-        | grep -Ev 'a|b|rc' \
-        | sort -V \
-        | tail -n 1
-}
-
-PY_VERSION="$(resolve_pyenv_version "$REQUESTED_VERSION")"
-
-if [ -z "$PY_VERSION" ]; then
-    echo "No matching Python version found for $REQUESTED_VERSION"
-    exit 1
-fi
-
-mkdir -p "$PROJECT_DIR"
-cd "$PROJECT_DIR"
-
-# Install Python if missing
-if ! pyenv versions --bare | grep -qx "$PY_VERSION"; then
-    pyenv install "$PY_VERSION"
-fi
-
-# Activate Python locally
-pyenv local "$PY_VERSION"
-PYENV_PYTHON="$(pyenv which python)"
-
-echo "Using $("$PYENV_PYTHON" --version)"
-
-# Initialize uv project using pyenv interpreter
-uv init --python "$PYENV_PYTHON"
-
-# Confirm
-uv run python --version
+# Confirm (also triggers venv sync)
+uv run --project "$PROJECT_DIR" python --version
