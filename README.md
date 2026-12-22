@@ -24,6 +24,7 @@ A collection of personal utility scripts for automating environment setup, tool 
     *   Compares current version with VS Code API.
     *   Automates `dpkg` installation and cleanup.
 *   **`update-gemini`**: Installs or updates the `@google/gemini-cli` using **Volta**.
+*   **`update-pi`**: Installs or updates the `@earendil-works/pi-coding-agent` using **Volta**.
 *   **`update-wp-env`**: Installs or updates the `@wordpress/env` local development environment using **Volta**.
 
 
